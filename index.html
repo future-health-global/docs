@@ -78,7 +78,7 @@ html[lang^="ru"] #deleteUsersModeBtn {
 </style>
 </head>
 <body>
-<div id="loginView" class="center-shell hidden">
+<div id="loginView" class="center-shell">
   <div class="login-card">
     <div class="login-lang-row"><button id="loginLangBtn" type="button" class="ghost">中文 / RU</button></div>
     <img src="future-health-logo.png" alt="FUTURE HEALTH" class="login-logo">
@@ -86,7 +86,7 @@ html[lang^="ru"] #deleteUsersModeBtn {
     <form id="loginForm">
       <label><span class="label-head"><span id="loginIdLabel">个人编号</span><small id="loginIdHint" class="inline-hint">请输入手机号</small></span><input id="loginId" inputmode="text" autocapitalize="characters" autocomplete="username" required placeholder="8XXXXXXXXXX"></label>
       <label><span id="loginPasswordLabel">密码</span><input id="password" type="password" lang="en" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="current-password" required></label>
-      <button id="loginSubmitBtn" class="primary wide" type="submit">登录</button>
+      <button id="loginSubmitBtn" class="primary wide" type="submit" disabled>登录</button>
     </form>
     <button id="openRegisterBtn" type="button" class="ghost wide register-entry">注册</button>
     <p id="loginHelp" class="login-help">忘记密码？请联系管理员，管理员可将密码恢复为初始密码 12345678。</p>
@@ -294,6 +294,7 @@ html[lang^="ru"] #deleteUsersModeBtn {
 <script src="https://unpkg.com/pinyin-pro"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script>if(window.supabase?.createClient){document.getElementById("loginSubmitBtn").disabled=false;}else{const e=document.getElementById("loginError");e.textContent="无法加载连接组件，请刷新重试。 / Не удалось загрузить компонент подключения. Обновите страницу.";e.classList.remove("hidden");}</script>
 <script>
 // V21: registration input rules, template/file source selector, date picker, simplified signing flow.
 (() => {
