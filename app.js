@@ -1,5 +1,23 @@
 (()=>{
- const cfg=window.APP_CONFIG||{}, sb=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY);
+ const cfg=window.APP_CONFIG||{}, sb=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY,{global:{fetch:mobileFetch}});
+ async function mobileFetch(input,options={}){
+   const url=new URL(input.url||input,location.href);
+   const read=(options.method||input.method||'GET').toUpperCase()==='GET';
+   const auth=url.pathname.startsWith('/auth/v1/');
+   const lookup=read&&/^\/rest\/v1\/(profiles|login_aliases)$/.test(url.pathname);
+   if((!auth&&!lookup)||options.signal)return fetch(input,options);
+   for(let round=0;;round++){
+     const controller=new AbortController();
+     const timer=setTimeout(()=>controller.abort(),15000);
+     try{
+       const res=await fetch(input,{...options,signal:controller.signal});
+       if(!read||round||![502,503,504].includes(res.status))return res;
+     }catch(err){
+       if(!read||round||!navigator.onLine)throw err;
+     }finally{clearTimeout(timer)}
+     await new Promise(resolve=>setTimeout(resolve,600));
+   }
+ }
  const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)];
  let me=null, users=[], templates=[], docs=[], assignments=[], pending=[], fileRequests=[], myFileRequest=false, activeAssignDoc=null, docDraftConfig=null;
  let notificationAudioCtx=null, notificationPrimed=false, adminNotificationBaseline=null, userDocsBaseline=null;
@@ -112,10 +130,71 @@
  $('#openRegisterBtn').onclick=()=>{$('#registerConfirmBtn').classList.remove('hidden');$('#registerNameRu').value='';$('#registerNameZh').value='';$('#registerPhone').value='';$('#registerPassword').value='';$('#registerPassword2').value='';$('#registerError').classList.add('hidden');$('#registerSuccess').classList.add('hidden');$('#registerDialog').showModal()};
  $('#registerConfirmBtn').onclick=async()=>{const x=t(),name=(lang==='ru'?ruNameCase($('#registerNameRu').value):sanitizeZhRegistrationTyping($('#registerNameZh').value)).trim(),phone=$('#registerPhone').value.replace(/\D/g,''),p1=$('#registerPassword').value,p2=$('#registerPassword2').value,err=$('#registerError'),ok=$('#registerSuccess');err.classList.add('hidden');ok.classList.add('hidden');if(!name){err.textContent=x.nameRequired;err.classList.remove('hidden');return}if(lang==='ru'&&!validRuRegistrationName(name)){err.textContent=x.invalidRuName;err.classList.remove('hidden');return}if(lang==='zh'&&!validZhRegistrationName(name)){err.textContent=x.invalidZhName;err.classList.remove('hidden');return}if(!/^[18]\d{10}$/.test(phone)){err.textContent=x.invalidPhone;err.classList.remove('hidden');return}if(p1.length<8){err.textContent=x.passwordMin;err.classList.remove('hidden');return}if(p1!==p2){err.textContent=x.passwordMismatch;err.classList.remove('hidden');return}try{$('#registerConfirmBtn').disabled=true;$('#registerConfirmBtn').textContent=x.registering;const av=await sb.rpc('is_registration_phone_available',{p_phone:phone});if(av.error)throw av.error;if(!av.data)throw new Error('PHONE_EXISTS');const {data,error}=await sb.functions.invoke('public-register',{body:{name,language:lang,password:p1}});if(error)throw error;if(data?.error)throw new Error(data.detail||data.error);const internal=String(data.employee_code||'').trim();const email=`${internal.toLowerCase()}@${cfg.LOGIN_EMAIL_DOMAIN||'example.com'}`;const signin=await sb.auth.signInWithPassword({email,password:p1});if(signin.error)throw signin.error;const fin=await sb.rpc('finalize_public_registration_v3',{p_phone:phone,p_name:name,p_lang:lang,p_internal_code:internal});if(fin.error)throw fin.error;ok.textContent=x.registrationPending;ok.classList.remove('hidden');$('#registerConfirmBtn').classList.add('hidden');$('#registrationWaitingControls')?.classList.remove('hidden')}catch(e){const m=String(e?.message||e||'');err.textContent=m.includes('PHONE_EXISTS')?x.phoneExists:m;err.classList.remove('hidden')}finally{$('#registerConfirmBtn').disabled=false;if(!$('#registerConfirmBtn').classList.contains('hidden'))$('#registerConfirmBtn').textContent=t().register}};
  $('#registrationResubmitBtn').onclick=async()=>{const x=t(),name=(lang==='ru'?ruNameCase($('#registerNameRu').value):sanitizeZhRegistrationTyping($('#registerNameZh').value)).trim(),phone=$('#registerPhone').value.replace(/\D/g,''),err=$('#registerError'),ok=$('#registerSuccess');err.classList.add('hidden');if(!name){err.textContent=x.nameRequired;err.classList.remove('hidden');return}if(lang==='ru'&&!validRuRegistrationName(name)){err.textContent=x.invalidRuName;err.classList.remove('hidden');return}if(lang==='zh'&&!validZhRegistrationName(name)){err.textContent=x.invalidZhName;err.classList.remove('hidden');return}if(!/^[18]\d{10}$/.test(phone)){err.textContent=x.invalidPhone;err.classList.remove('hidden');return}try{$('#registrationResubmitBtn').disabled=true;const r=await sb.rpc('resubmit_public_registration',{p_phone:phone,p_name:name,p_lang:lang,p_internal_code:''});if(r.error)throw r.error;ok.textContent=x.resubmitDone;ok.classList.remove('hidden');$('#registrationResubmitBtn').classList.add('hidden')}catch(e){const m=String(e?.message||e||'');err.textContent=m.includes('PHONE_EXISTS')?x.phoneExists:m;err.classList.remove('hidden')}finally{$('#registrationResubmitBtn').disabled=false}};
- function loginNetworkError(){const el=$('#loginError');el.textContent=lang==='ru'?'Не удалось подключиться к серверу. Проверьте сеть и повторите попытку.':'无法连接服务器，请检查网络后重试。';el.classList.remove('hidden')}
- async function login(e){e.preventDefault();const btn=$('#loginSubmitBtn');if(btn.disabled)return;btn.disabled=true;try{primeNotificationAudio();askNotificationPermission();$('#loginError').classList.add('hidden');const entered=$('#loginId').value.trim();let code=entered.toLowerCase();if(/^[18]\d{10}$/.test(entered)){const a=await sb.from('login_aliases').select('internal_code').eq('phone',entered).maybeSingle();if(a.error){loginNetworkError();return}if(a.data?.internal_code)code=String(a.data.internal_code).toLowerCase()}const email=`${code}@${cfg.LOGIN_EMAIL_DOMAIN||'example.com'}`;const {error}=await sb.auth.signInWithPassword({email,password:$('#password').value});if(error){if(error.code!=='invalid_credentials'){loginNetworkError();return}$('#loginError').textContent=t().badLogin;$('#loginError').classList.remove('hidden');return}await boot()}catch(e){loginNetworkError()}finally{btn.disabled=false}}
+ function loginNetworkError(stage,error){
+   const el=$('#loginError'),ru=lang==='ru';
+   const status=Number(error?.status)||0;
+   const labels={AUTH:['登录验证','Вход'],PHONE:['手机号查询','Поиск номера'],PROFILE:['账号资料','Профиль'],SESSION:['登录状态','Сессия'],APP:['页面初始化','Запуск']};
+   const detail=status===429?(ru?'Слишком много попыток. Попробуйте позже.':'请求过于频繁，请稍后重试。'):
+     status?(ru?'Сервер отклонил запрос.':'服务器返回错误。'):
+     (ru?'Запрос не выполнен.':'请求未完成。');
+   el.textContent=labels[stage][ru?1:0]+' · '+detail+' ['+stage+'-'+status+']';
+   el.classList.remove('hidden');
+   if(!status&&stage!=='APP')checkConnection();
+ }
+ async function checkConnection(){
+   const btn=$('#checkConnection'),out=$('#connectionResult'),ru=lang==='ru';
+   if(btn.disabled)return;
+   btn.disabled=true;
+   out.textContent=ru?'Проверка…':'正在检测…';
+   const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8000);
+   try{
+     const res=await fetch(cfg.SUPABASE_URL+'/auth/v1/health',{headers:{apikey:cfg.SUPABASE_ANON_KEY},signal:ctrl.signal,cache:'no-store',credentials:'omit'});
+     const good=res.ok&&(await res.json()).version;
+     out.textContent=good?(ru?'Сервис входа доступен [NET-OK]':'登录服务可达 [NET-OK]'):(ru?'Ответ сервера ':'服务响应异常 ')+'[NET-'+res.status+']';
+   }catch{
+     out.textContent=(ru?'Нет связи с сервисом входа. Попробуйте другую сеть.':'当前网络无法完成登录服务检测，请切换网络。')+(ctrl.signal.aborted?' [NET-TIME]':' [NET-0]');
+   }finally{clearTimeout(timer);btn.disabled=false}
+ }
+ $('#checkConnection').onclick=checkConnection;
+ async function login(e){
+   e.preventDefault();
+   const btn=$('#loginSubmitBtn');
+   if(btn.disabled)return;
+   btn.disabled=true;
+   let stage='AUTH';
+   try{
+     primeNotificationAudio();askNotificationPermission();
+     $('#loginError').classList.add('hidden');
+     $('#connectionResult').textContent='';
+     const entered=$('#loginId').value.trim();
+     let code=entered.toLowerCase();
+     if(/^[18]\d{10}$/.test(entered)){
+       stage='PHONE';
+       const a=await sb.from('login_aliases').select('internal_code').eq('phone',entered).maybeSingle();
+       if(a.error)return loginNetworkError(stage,a);
+       if(a.data?.internal_code)code=String(a.data.internal_code).toLowerCase();
+     }
+     stage='AUTH';
+     const email=code+'@'+(cfg.LOGIN_EMAIL_DOMAIN||'example.com');
+     const {data,error}=await sb.auth.signInWithPassword({email,password:$('#password').value});
+     if(error){
+       if(error.code!=='invalid_credentials'&&!/invalid login credentials/i.test(error.message))return loginNetworkError(stage,error);
+       $('#loginError').textContent=t().badLogin;
+       $('#loginError').classList.remove('hidden');
+       return;
+     }
+     stage='PROFILE';
+     await boot(data.user);
+   }catch(err){loginNetworkError(stage,err)}finally{btn.disabled=false}
+ }
  $('#loginForm').addEventListener('submit',login);$('#logoutBtn').onclick=async()=>{await sb.auth.signOut();me=null;location.replace('./')};
- async function boot(){const {data:{user}}=await sb.auth.getUser();if(!user){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');return}const {data:p,error}=await sb.from('profiles').select('*').eq('id',user.id).single();if(error&&error.code!=='PGRST116'){loginNetworkError();return}if(error||!p){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');$('#loginError').textContent='Profile not found';$('#loginError').classList.remove('hidden');return}if(p.registration_approved===false){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');$('#loginError').classList.add('hidden');const dlg=$('#registerDialog'),ok=$('#registerSuccess');const pr=await sb.from('pending_registrations').select('*').eq('auth_user_id',user.id).maybeSingle();const rr=pr.data;if(rr?.status==='needs_correction'){if(ok){ok.textContent=(lang==='ru'?'Администратор просит исправить данные:\n':'管理员提示：\n')+(rr.admin_message||'');ok.classList.remove('hidden')}$('#registerPhone').value=rr.phone||'';if(lang==='ru')$('#registerNameRu').value=ruNameCase(rr.full_name||'');else $('#registerNameZh').value=rr.full_name_zh||rr.full_name||'';$('#registrationResubmitBtn')?.classList.remove('hidden')}else{if(ok){ok.textContent=t().registrationPending;ok.classList.remove('hidden')}$('#registrationResubmitBtn')?.classList.add('hidden')}$('#registerConfirmBtn')?.classList.add('hidden');$('#registrationWaitingControls')?.classList.remove('hidden');try{if(dlg&&!dlg.open)dlg.showModal()}catch(e){}return}me=p;$('#loginView').classList.add('hidden');$('#appView').classList.remove('hidden');$('#adminHome').classList.toggle('hidden',!isStaff());renderHeader();if(isStaff())await loadAdmin();else await loadUserDocs();applyUiLanguage();applyRoleUi()}
+ async function boot(user){
+   if(!user){
+     const result=await sb.auth.getUser();
+     if(result.error&&result.error.name!=='AuthSessionMissingError')return loginNetworkError('SESSION',result.error);
+     user=result.data.user;
+   }
+   if(!user){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');return}const {data:p,error,status}=await sb.from('profiles').select('*').eq('id',user.id).single();if(error&&error.code!=='PGRST116')return loginNetworkError('PROFILE',{status});if(error||!p){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');$('#loginError').textContent='Profile not found';$('#loginError').classList.remove('hidden');return}if(p.registration_approved===false){$('#loginView').classList.remove('hidden');$('#appView').classList.add('hidden');$('#loginError').classList.add('hidden');const dlg=$('#registerDialog'),ok=$('#registerSuccess');const pr=await sb.from('pending_registrations').select('*').eq('auth_user_id',user.id).maybeSingle();const rr=pr.data;if(rr?.status==='needs_correction'){if(ok){ok.textContent=(lang==='ru'?'Администратор просит исправить данные:\n':'管理员提示：\n')+(rr.admin_message||'');ok.classList.remove('hidden')}$('#registerPhone').value=rr.phone||'';if(lang==='ru')$('#registerNameRu').value=ruNameCase(rr.full_name||'');else $('#registerNameZh').value=rr.full_name_zh||rr.full_name||'';$('#registrationResubmitBtn')?.classList.remove('hidden')}else{if(ok){ok.textContent=t().registrationPending;ok.classList.remove('hidden')}$('#registrationResubmitBtn')?.classList.add('hidden')}$('#registerConfirmBtn')?.classList.add('hidden');$('#registrationWaitingControls')?.classList.remove('hidden');try{if(dlg&&!dlg.open)dlg.showModal()}catch(e){}return}me=p;$('#loginView').classList.add('hidden');$('#appView').classList.remove('hidden');$('#adminHome').classList.toggle('hidden',!isStaff());renderHeader();if(isStaff())await loadAdmin();else await loadUserDocs();applyUiLanguage();applyRoleUi()}
  async function loadUserDocs(){const [d,r]=await Promise.all([sb.from('documents').select('id,type,title_ru,title_zh,created_at').eq('is_active',true).order('created_at',{ascending:false}),sb.from('file_requests').select('id,status').eq('user_id',me.id).eq('status','pending').maybeSingle()]);const retry=$('#syncRetry');
  retry.classList.toggle('hidden',!d.error&&!r.error);
  if(d.error||r.error)return;
@@ -285,5 +364,5 @@ async function getGenericReceiptSource(){if(window.__fhGenericReceipt)return win
  window.addEventListener('online',refreshNotifications);
  setLang(lang);
  window.fhClient=sb;
- boot().catch(loginNetworkError).finally(()=>{$('#loginSubmitBtn').disabled=false});
+ boot().catch(err=>loginNetworkError("APP",err)).finally(()=>{$('#loginSubmitBtn').disabled=false});
 })();

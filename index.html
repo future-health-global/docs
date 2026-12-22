@@ -91,6 +91,8 @@ html[lang^="ru"] #deleteUsersModeBtn {
     <button id="openRegisterBtn" type="button" class="ghost wide register-entry">注册</button>
     <p id="loginHelp" class="login-help">忘记密码？请联系管理员，管理员可将密码恢复为初始密码 12345678。</p>
     <div id="loginError" class="error hidden"></div>
+    <button id="checkConnection" type="button" class="ghost wide">检测连接 / Проверить связь</button>
+    <div id="connectionResult" role="status"></div>
   </div>
 </div>
 
@@ -294,7 +296,7 @@ html[lang^="ru"] #deleteUsersModeBtn {
 <script src="vendor/supabase.js"></script>
 <script async src="vendor/pinyin.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=d25c27f-1"></script>
+<script src="app.js?v=369cfe8-2"></script>
 <script>if(!window.fhClient){const e=document.getElementById("loginError");e.textContent="无法加载连接组件，请刷新重试。 / Не удалось загрузить компонент подключения. Обновите страницу.";e.classList.remove("hidden");}</script>
 <script>
 // V21: registration input rules, template/file source selector, date picker, simplified signing flow.
