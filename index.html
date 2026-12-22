@@ -95,6 +95,7 @@ html[lang^="ru"] #deleteUsersModeBtn {
 </div>
 
 <div id="appView" class="app hidden">
+  <button id="syncRetry" class="ghost hidden" type="button" onclick="location.reload()">同步失败，点击重试 / Ошибка загрузки. Повторить</button>
   <header class="topbar">
     <div class="brand-wrap"><img src="future-health-logo.png" alt="FUTURE HEALTH" class="top-logo"><div id="who" class="muted"></div></div>
     <div class="top-actions">
@@ -290,17 +291,17 @@ html[lang^="ru"] #deleteUsersModeBtn {
   </div>
 </div></dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://unpkg.com/pinyin-pro"></script>
+<script src="vendor/supabase.js"></script>
+<script async src="vendor/pinyin.js"></script>
 <script src="config.js"></script>
-<script src="app.js"></script>
-<script>if(window.supabase?.createClient){document.getElementById("loginSubmitBtn").disabled=false;}else{const e=document.getElementById("loginError");e.textContent="无法加载连接组件，请刷新重试。 / Не удалось загрузить компонент подключения. Обновите страницу.";e.classList.remove("hidden");}</script>
+<script src="app.js?v=d25c27f-1"></script>
+<script>if(!window.fhClient){const e=document.getElementById("loginError");e.textContent="无法加载连接组件，请刷新重试。 / Не удалось загрузить компонент подключения. Обновите страницу.";e.classList.remove("hidden");}</script>
 <script>
 // V21: registration input rules, template/file source selector, date picker, simplified signing flow.
 (() => {
   const cfg=window.APP_CONFIG||{};
   if(!window.supabase?.createClient||!cfg.SUPABASE_URL||!cfg.SUPABASE_ANON_KEY) return;
-  const c=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+  const c=window.fhClient;if(!c)return;
   const ru=()=>((document.documentElement.lang||'').toLowerCase().startsWith('ru')||localStorage.getItem('futureHealthLang')==='ru'||localStorage.getItem('fh_ui_lang')==='ru');
 
   let audioCtx=null, waitTimer=null, approvedHandled=false;
@@ -425,7 +426,17 @@ html[lang^="ru"] #deleteUsersModeBtn {
   document.getElementById('receiptDeleteSelected')?.addEventListener('click',async()=>{if(receiptManagerMode)return;if(!selectedReceipts.size)return alert(ru()?'Выберите хотя бы одну расписку.':'请至少选择一个回执。');if(!confirm(ru()?`Удалить выбранные расписки (${selectedReceipts.size})?`:`确认删除所选 ${selectedReceipts.size} 个回执？`))return;const rows=[...box.querySelectorAll('[data-rid]')].filter(r=>selectedReceipts.has(r.dataset.rid));for(const row of rows){const btn=row.querySelector('.receipt-delete');try{await deleteReceipt(row.dataset.rid,btn?.dataset.path,false)}catch(e){}}selectedReceipts.clear();loadInbox()});
   window.FH_LOAD_RECEIPTS=loadInbox; if(tabBtn)tabBtn.addEventListener('click',()=>loadInbox());
   new MutationObserver(()=>{updateReceiptLang();if(panel&&!panel.classList.contains('hidden'))loadInbox()}).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
-  updateReceiptLang();setTimeout(loadInbox,1000);setInterval(loadInbox,15000);
+  updateReceiptLang();
+  let checkingInbox=false;
+  async function pollInbox(){
+    if(checkingInbox||document.hidden||!navigator.onLine||document.getElementById('adminHome').classList.contains('hidden'))return;
+    checkingInbox=true;
+    try{await loadInbox()}finally{checkingInbox=false}
+  }
+  setTimeout(pollInbox,1000);
+  setInterval(pollInbox,15000);
+  document.addEventListener('visibilitychange',pollInbox);
+  window.addEventListener('online',pollInbox);
 })();
 </script>
 

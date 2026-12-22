@@ -18,7 +18,7 @@
   <div class="system-footer"><a id="systemBack" class="system-back" href="./">返回</a></div>
 </div>
 <dialog id="submitSuccessDialog" class="submit-ok-dialog"><div class="submit-ok-card"><h3 id="submitSuccessTitle">提交成功</h3><p id="submitSuccessText">已成功提交，返回主页。</p><button type="button" id="submitSuccessOk">确认</button></div></dialog>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><script src="config.js"></script><script>
+<script src="vendor/supabase.js"></script><script src="config.js"></script><script>
 (async()=>{
  const cfg=window.APP_CONFIG,sb=window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY);
  const uiLang=(localStorage.getItem('fh_lang')||localStorage.getItem('fh_ui_lang')||localStorage.getItem('fb_ui_lang')||'zh')==='ru'?'ru':'zh';
@@ -28,8 +28,15 @@
  const {data:{session}}=await sb.auth.getSession();if(!session){location.replace('./');return}
  if(!id){document.getElementById('status').innerHTML='<span class="err">'+txt.missing+'</span>';return}
  let adminMode=false;
- if(requestedAdmin){const {data:p}=await sb.from('profiles').select('is_admin,account_role').eq('id',session.user.id).single();adminMode=!!(p?.is_admin||['admin','manager'].includes(p?.account_role))}
- const {data,error}=await sb.from('documents').select('id,source_html,title_ru,title_zh,payload').eq('id',id).single();
+ function retryRead(){
+   const retry=document.createElement('button');
+   retry.textContent=uiLang==='zh'?'读取失败，点击重试':'Ошибка загрузки. Повторить';
+   retry.onclick=()=>location.reload();
+   document.getElementById('status').replaceChildren(retry);
+ }
+ if(requestedAdmin){const {data:p,error:roleError}=await sb.from('profiles').select('is_admin,account_role').eq('id',session.user.id).single();if(roleError||!p)return retryRead();adminMode=!!(p?.is_admin||['admin','manager'].includes(p?.account_role))}
+ const {data,error,status:readStatus}=await sb.from('documents').select('id,source_html,title_ru,title_zh,payload').eq('id',id).single();
+ if(error&&(!readStatus||readStatus>=500||readStatus===429))return retryRead();
  if(error||!data){document.getElementById('status').innerHTML='<span class="err">'+txt.denied+'</span>';return}
  if(!data.source_html){document.getElementById('status').innerHTML='<span class="err">'+txt.nosource+'</span>';return}
  let profile=null;
@@ -43,6 +50,9 @@
  }
  const context={profile:profile||{},payload:data.payload||{},document_id:id,admin_readonly:adminMode};
  let html=data.source_html;if(data.payload?.template_config?.builder_type==='receipt_v1'&&!String(html||'').includes('V31 guided filling UX')){try{const r=await fetch('receipt-template.html',{cache:'no-store'});if(r.ok)html=await r.text()}catch(e){console.warn('V31 receipt source fallback',e)}}
+ // Resolve known receipt dependencies locally without rewriting stored documents.
+ html=html.replaceAll('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js','vendor/html2canvas.min.js')
+          .replaceAll('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','vendor/jspdf.umd.min.js');
  const ctxScript=`<script>window.FH_DOC_CONTEXT=${JSON.stringify(context).replace(/</g,'\\u003c')};<\/script>`;
  const injectedStyle=`<style id="fh-system-style">.fh-lang-toggle{border:0;border-radius:999px;padding:8px 14px;background:#0b4f86;color:#fff;font-size:13px;font-weight:700;cursor:pointer;margin-left:8px}.fh-readonly-badge{display:block;max-width:680px;width:calc(100% - 24px);margin:12px auto 8px;text-align:center;background:#fff3cd;color:#7a5200;border:1px solid #f0cc6a;border-radius:999px;padding:8px 12px;font:700 12px system-ui,-apple-system,sans-serif}div[style*="height:96px"][style*="border-bottom"]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;border-bottom:1px solid #000;z-index:50;pointer-events:none}#printDocBtn,#printImageBtn,#infoText,#submissionInfo,#completionMessage{display:none!important}${adminMode?'.smart-form,.submission-section,.signature-area,#formHeading,#fillInfoLabel,#completionMessage,.footnote{display:none!important}':''}</style>`;
  const badge=adminMode?`<div class="fh-readonly-badge">${txt.readonly}</div>`:'';
